@@ -1,0 +1,634 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user profile and 3-tier RBAC role assignment for ANDEAN FRUIT COMPANY SAS.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Full display name",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "description": "User role within the 3-tier hierarchy",
+          "enum": ["admin", "gerente", "supervisor", "operario"]
+        },
+        "hierarchyLevel": {
+          "type": "number",
+          "description": "1 = Admin/Gerente, 2 = Supervisor, 3 = Operario"
+        },
+        "roleLabel": {
+          "type": "string",
+          "description": "Spanish role label displayed in UI",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address (PII - restricted access)",
+          "maxLength": 160
+        },
+        "department": {
+          "type": "string",
+          "description": "Assigned farm sector or department",
+          "maxLength": 120
+        },
+        "employeeCode": {
+          "type": "string",
+          "description": "Optional field employee code (e.g. OP-101)",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "inviteId": {
+          "type": "string",
+          "description": "Optional invite ID linking Google Auth onboarding",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the account is currently active"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "role",
+        "hierarchyLevel",
+        "roleLabel",
+        "email",
+        "department",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccountInvite": {
+      "title": "AccountInvite",
+      "description": "Admin-managed role pre-registration by email for Nivel 1 and Nivel 2 Google Auth accounts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "gerente", "supervisor", "operario"]
+        },
+        "hierarchyLevel": {
+          "type": "number"
+        },
+        "roleLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "name",
+        "role",
+        "hierarchyLevel",
+        "roleLabel",
+        "department",
+        "active",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OperarioRosterEntry": {
+      "title": "OperarioRosterEntry",
+      "description": "Field operario roster entry managed by Admin (Employee Code, assigned zone, active status; no plaintext PIN).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "zone": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "pinConfigured": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "id",
+        "employeeCode",
+        "name",
+        "department",
+        "zone",
+        "active",
+        "pinConfigured",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffDirectoryEntry": {
+      "title": "StaffDirectoryEntry",
+      "description": "Non-PII directory of active farm personnel for reviewerUids routing and repair crew assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "gerente", "supervisor", "operario"]
+        },
+        "hierarchyLevel": {
+          "type": "number"
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "employeeCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "role",
+        "hierarchyLevel",
+        "department",
+        "active",
+        "updatedAt"
+      ]
+    },
+    "DamageReport": {
+      "title": "DamageReport",
+      "description": "Agricultural infrastructure damage report with bounded media evidence, repair documentation, and certification.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "zone": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "specificLocation": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["baja", "media", "alta"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["reportado", "en_proceso", "reparado", "verificado", "rechazado"]
+        },
+        "reportedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportedBy": {
+          "type": "object",
+          "description": "Reporter metadata { id, name, role }"
+        },
+        "reportedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "reviewerUids": {
+          "type": "array",
+          "description": "Bounded list (max 30) of Nivel 1 & Nivel 2 UIDs authorized for list queries"
+        },
+        "assignedToUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "assignedTo": {
+          "type": "object",
+          "description": "Assigned technician/supervisor metadata"
+        },
+        "mediaDamage": {
+          "type": "array",
+          "description": "Bounded list (max 4) of compressed damage evidence items"
+        },
+        "mediaRepair": {
+          "type": "array",
+          "description": "Bounded list (max 4) of compressed repair evidence items"
+        },
+        "estimatedCost": {
+          "type": "number"
+        },
+        "actualCost": {
+          "type": "number"
+        },
+        "costCurrency": {
+          "type": "string",
+          "enum": ["COP", "USD", "EUR", "MXN", "PEN", "CLP"]
+        },
+        "costExchangeRateToUsd": {
+          "type": "number"
+        },
+        "materialsUsed": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "repairNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "repairedBy": {
+          "type": "object",
+          "description": "Repairer metadata { id, name }"
+        },
+        "repairedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "verificationNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "verificationRating": {
+          "type": "string",
+          "enum": ["excelente", "bueno", "con_observaciones"]
+        },
+        "verifiedBy": {
+          "type": "object",
+          "description": "Auditor metadata { id, name, role }"
+        },
+        "verifiedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "title",
+        "description",
+        "zone",
+        "category",
+        "priority",
+        "status",
+        "reportedByUid",
+        "reportedBy",
+        "reportedAt",
+        "reviewerUids",
+        "mediaDamage",
+        "mediaRepair",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DamageHistoryEvent": {
+      "title": "DamageHistoryEvent",
+      "description": "Immutable audit trail event under a DamageReport document.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "userUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportOwnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignedToUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "reviewerUids": {
+          "type": "array",
+          "description": "Bounded list (max 30) of Nivel 1 & Nivel 2 UIDs authorized to read history"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "userRole": {
+          "type": "string",
+          "enum": ["admin", "gerente", "supervisor", "operario"]
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "userUid",
+        "reportOwnerUid",
+        "reviewerUids",
+        "userName",
+        "userRole",
+        "timestamp",
+        "createdAt"
+      ]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app real-time notification targeted to a single user UID.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "type": {
+          "type": "string",
+          "enum": ["new_report", "assigned", "repaired", "verified", "rejected"]
+        },
+        "reportId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "id",
+        "recipientUid",
+        "title",
+        "message",
+        "type",
+        "reportId",
+        "reportCode",
+        "createdByUid",
+        "createdByName",
+        "read",
+        "createdAt"
+      ]
+    },
+    "MediaCloudConfig": {
+      "title": "MediaCloudConfig",
+      "description": "Admin-managed cloud media configuration (photos-only by default, optional free Cloudinary unsigned video preset).",
+      "type": "object",
+      "properties": {
+        "videosEnabled": {
+          "type": "boolean",
+          "description": "Whether cross-device video uploads via Cloudinary are enabled"
+        },
+        "cloudName": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-z0-9_\\-]*$"
+        },
+        "uploadPreset": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "videosEnabled",
+        "cloudName",
+        "uploadPreset",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user profiles with PII (email) and 3-tier role assignments."
+    },
+    "/account_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AccountInvite" },
+      "description": "Pre-registered role invites created by Admin for Nivel 1 and Nivel 2 emails."
+    },
+    "/operario_roster/{rosterId}": {
+      "schema": { "$ref": "#/entities/OperarioRosterEntry" },
+      "description": "Admin-managed directory of Nivel 3 field operarios with Employee Codes."
+    },
+    "/staff_directory/{userId}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryEntry" },
+      "description": "Non-PII active staff directory for report reviewer routing and repair assignment."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Real-time in-app notifications scoped strictly by recipientUid."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/MediaCloudConfig" },
+      "description": "Application-wide media settings configured exclusively by Admin."
+    },
+    "/damage_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/DamageReport" },
+      "description": "Master damage report documents synced in real time."
+    },
+    "/damage_reports/{reportId}/history/{eventId}": {
+      "schema": { "$ref": "#/entities/DamageHistoryEvent" },
+      "description": "Immutable traceability events belonging to a parent DamageReport."
+    }
+  }
+}

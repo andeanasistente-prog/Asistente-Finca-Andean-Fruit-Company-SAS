@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@theme {
+  --color-afc-indigo: #213182;
+  --color-afc-indigo-dark: #192563;
+  --color-afc-indigo-soft: #EEF1FA;
+  --color-afc-leaf: #46922B;
+  --color-afc-leaf-dark: #33701D;
+  --color-afc-leaf-soft: #EDF7E8;
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-break-inside-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

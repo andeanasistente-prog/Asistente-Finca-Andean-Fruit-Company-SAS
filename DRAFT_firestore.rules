@@ -1,0 +1,649 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0 / Phase 4: Default-deny global catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOperarioPasswordAccount() {
+      return isSignedIn() &&
+        request.auth.token.firebase.sign_in_provider == 'password' &&
+        request.auth.token.email is string &&
+        request.auth.token.email.matches('^op-[a-z0-9_\\-]+@andeanfruit\\.com$');
+    }
+
+    function isActiveOperarioAccount() {
+      return isOperarioPasswordAccount() &&
+        exists(userDocPath(request.auth.uid)) &&
+        get(userDocPath(request.auth.uid)).data.role == 'operario' &&
+        get(userDocPath(request.auth.uid)).data.active == true;
+    }
+
+    function isVerifiedUser() {
+      return isEmailVerifiedUser() || isOperarioPasswordAccount();
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isEmailVerifiedUser() && request.auth.token.email == 'andeanasistente@gmail.com';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isEmailVerifiedUser() &&
+        exists(userDocPath(request.auth.uid)) &&
+        get(userDocPath(request.auth.uid)).data.role == 'admin' &&
+        get(userDocPath(request.auth.uid)).data.active == true
+      );
+    }
+
+    function isNivel1() {
+      return isAdmin() || (
+        isEmailVerifiedUser() &&
+        exists(userDocPath(request.auth.uid)) &&
+        get(userDocPath(request.auth.uid)).data.role in ['admin', 'gerente'] &&
+        get(userDocPath(request.auth.uid)).data.active == true
+      );
+    }
+
+    function isNivel2OrAbove() {
+      return isNivel1() || (
+        isEmailVerifiedUser() &&
+        exists(userDocPath(request.auth.uid)) &&
+        get(userDocPath(request.auth.uid)).data.role == 'supervisor' &&
+        get(userDocPath(request.auth.uid)).data.active == true
+      );
+    }
+
+    // --- VALIDATION BLUEPRINTS (NO existing() OR diff() INSIDE) ---
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'name', 'role', 'hierarchyLevel', 'roleLabel',
+        'email', 'department', 'active', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'name', 'role', 'hierarchyLevel', 'roleLabel',
+        'email', 'department', 'employeeCode', 'inviteId',
+        'active', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == userId &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.role is string && data.role in ['admin', 'gerente', 'supervisor', 'operario'] &&
+      data.hierarchyLevel is number &&
+      (
+        (data.role in ['admin', 'gerente'] && data.hierarchyLevel == 1) ||
+        (data.role == 'supervisor' && data.hierarchyLevel == 2) ||
+        (data.role == 'operario' && data.hierarchyLevel == 3)
+      ) &&
+      data.roleLabel is string && data.roleLabel.size() >= 2 && data.roleLabel.size() <= 80 &&
+      data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+      data.department is string && data.department.size() >= 2 && data.department.size() <= 120 &&
+      (!('employeeCode' in data) || (data.employeeCode is string && data.employeeCode.size() <= 32 && data.employeeCode.matches('^[a-zA-Z0-9_\\-]*$'))) &&
+      (!('inviteId' in data) || isValidId(data.inviteId)) &&
+      data.active is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAccountInvite(data, inviteId) {
+      return data.keys().hasAll([
+        'id', 'email', 'name', 'role', 'hierarchyLevel', 'roleLabel',
+        'department', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'email', 'name', 'role', 'hierarchyLevel', 'roleLabel',
+        'department', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == inviteId &&
+      data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.role is string && data.role in ['admin', 'gerente', 'supervisor', 'operario'] &&
+      data.hierarchyLevel is number &&
+      (
+        (data.role in ['admin', 'gerente'] && data.hierarchyLevel == 1) ||
+        (data.role == 'supervisor' && data.hierarchyLevel == 2) ||
+        (data.role == 'operario' && data.hierarchyLevel == 3)
+      ) &&
+      data.roleLabel is string && data.roleLabel.size() >= 2 && data.roleLabel.size() <= 80 &&
+      data.department is string && data.department.size() >= 2 && data.department.size() <= 120 &&
+      data.active is bool &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidOperarioRoster(data, rosterId) {
+      return data.keys().hasAll([
+        'id', 'employeeCode', 'name', 'department', 'zone',
+        'active', 'pinConfigured', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'employeeCode', 'name', 'department', 'zone',
+        'active', 'pinConfigured', 'createdByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == rosterId &&
+      data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32 && data.employeeCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.department is string && data.department.size() >= 2 && data.department.size() <= 120 &&
+      data.zone is string && data.zone.size() >= 2 && data.zone.size() <= 160 &&
+      data.active is bool &&
+      data.pinConfigured is bool &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidStaffDirectoryEntry(data, staffUid) {
+      return data.keys().hasAll([
+        'uid', 'name', 'role', 'hierarchyLevel', 'department', 'active', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'name', 'role', 'hierarchyLevel', 'department', 'employeeCode', 'active', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == staffUid &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.role is string && data.role in ['admin', 'gerente', 'supervisor', 'operario'] &&
+      data.hierarchyLevel is number &&
+      (
+        (data.role in ['admin', 'gerente'] && data.hierarchyLevel == 1) ||
+        (data.role == 'supervisor' && data.hierarchyLevel == 2) ||
+        (data.role == 'operario' && data.hierarchyLevel == 3)
+      ) &&
+      data.department is string && data.department.size() >= 2 && data.department.size() <= 120 &&
+      (!('employeeCode' in data) || (data.employeeCode is string && data.employeeCode.size() <= 32 && data.employeeCode.matches('^[a-zA-Z0-9_\\-]*$'))) &&
+      data.active is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMediaMap(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'type', 'url', 'timestamp', 'stage']) &&
+        item.keys().hasOnly(['id', 'type', 'url', 'fileName', 'caption', 'timestamp', 'stage']) &&
+        item.id is string && item.id.size() > 0 && item.id.size() <= 128 &&
+        item.type is string && item.type in ['image', 'video'] &&
+        item.url is string && item.url.size() > 0 && item.url.size() <= 240000 &&
+        (!('fileName' in item) || (item.fileName is string && item.fileName.size() <= 200)) &&
+        (!('caption' in item) || (item.caption is string && item.caption.size() <= 300)) &&
+        item.timestamp is string && item.timestamp.size() > 0 && item.timestamp.size() <= 40 &&
+        item.stage is string && item.stage in ['dano', 'reparacion'];
+    }
+
+    function isValidDamageReport(data, reportId) {
+      return data.keys().hasAll([
+        'id', 'code', 'title', 'description', 'zone', 'category',
+        'priority', 'status', 'reportedByUid', 'reportedBy', 'reportedAt',
+        'reviewerUids', 'mediaDamage', 'mediaRepair', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'code', 'title', 'description', 'zone', 'specificLocation',
+        'category', 'priority', 'status', 'reportedByUid', 'reportedBy',
+        'reportedAt', 'reviewerUids', 'assignedToUid', 'assignedTo',
+        'mediaDamage', 'mediaRepair', 'estimatedCost', 'actualCost',
+        'costCurrency', 'costExchangeRateToUsd',
+        'materialsUsed', 'repairNotes', 'repairedBy', 'repairedAt',
+        'verificationNotes', 'verificationRating', 'verifiedBy', 'verifiedAt',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == reportId &&
+      data.code is string && data.code.size() >= 3 && data.code.size() <= 32 &&
+      data.title is string && data.title.size() >= 3 && data.title.size() <= 200 &&
+      data.description is string && data.description.size() <= 2000 &&
+      data.zone is string && data.zone.size() >= 2 && data.zone.size() <= 160 &&
+      (!('specificLocation' in data) || (data.specificLocation is string && data.specificLocation.size() <= 200)) &&
+      data.category is string && data.category.size() >= 2 && data.category.size() <= 120 &&
+      data.priority is string && data.priority in ['baja', 'media', 'alta'] &&
+      data.status is string && data.status in ['reportado', 'en_proceso', 'reparado', 'verificado', 'rechazado'] &&
+      isValidId(data.reportedByUid) &&
+      data.reportedBy is map &&
+      data.reportedBy.keys().hasAll(['id', 'name', 'role']) &&
+      data.reportedBy.keys().hasOnly(['id', 'name', 'role']) &&
+      data.reportedBy.id is string && data.reportedBy.id.size() > 0 && data.reportedBy.id.size() <= 128 &&
+      data.reportedBy.name is string && data.reportedBy.name.size() >= 2 && data.reportedBy.name.size() <= 100 &&
+      data.reportedBy.role is string && data.reportedBy.role in ['admin', 'gerente', 'supervisor', 'operario'] &&
+      data.reportedAt is string && data.reportedAt.size() >= 10 && data.reportedAt.size() <= 40 &&
+      data.reviewerUids is list && data.reviewerUids.size() <= 30 &&
+      (data.reviewerUids.size() == 0 || (data.reviewerUids[0] is string && data.reviewerUids[0].size() <= 128)) &&
+      (!('assignedToUid' in data) || (data.assignedToUid is string && data.assignedToUid.size() <= 128)) &&
+      (!('assignedTo' in data) || (
+        data.assignedTo is map &&
+        data.assignedTo.keys().hasAll(['id', 'name', 'role']) &&
+        data.assignedTo.keys().hasOnly(['id', 'name', 'role']) &&
+        data.assignedTo.id is string && data.assignedTo.id.size() <= 128 &&
+        data.assignedTo.name is string && data.assignedTo.name.size() <= 100 &&
+        data.assignedTo.role is string && data.assignedTo.role in ['admin', 'gerente', 'supervisor', 'operario']
+      )) &&
+      data.mediaDamage is list && data.mediaDamage.size() <= 4 &&
+      (data.mediaDamage.size() == 0 || isValidMediaMap(data.mediaDamage[0])) &&
+      (data.mediaDamage.size() < 2 || isValidMediaMap(data.mediaDamage[1])) &&
+      (data.mediaDamage.size() < 3 || isValidMediaMap(data.mediaDamage[2])) &&
+      (data.mediaDamage.size() < 4 || isValidMediaMap(data.mediaDamage[3])) &&
+      data.mediaRepair is list && data.mediaRepair.size() <= 4 &&
+      (data.mediaRepair.size() == 0 || isValidMediaMap(data.mediaRepair[0])) &&
+      (data.mediaRepair.size() < 2 || isValidMediaMap(data.mediaRepair[1])) &&
+      (data.mediaRepair.size() < 3 || isValidMediaMap(data.mediaRepair[2])) &&
+      (data.mediaRepair.size() < 4 || isValidMediaMap(data.mediaRepair[3])) &&
+      (!('estimatedCost' in data) || (data.estimatedCost is number && data.estimatedCost >= 0 && data.estimatedCost <= 1000000000)) &&
+      (!('actualCost' in data) || (data.actualCost is number && data.actualCost >= 0 && data.actualCost <= 1000000000)) &&
+      (!('costCurrency' in data) || (data.costCurrency is string && data.costCurrency in ['COP', 'USD', 'EUR', 'MXN', 'PEN', 'CLP'])) &&
+      (!('costExchangeRateToUsd' in data) || (data.costExchangeRateToUsd is number && data.costExchangeRateToUsd > 0 && data.costExchangeRateToUsd <= 1000000)) &&
+      (!('materialsUsed' in data) || (data.materialsUsed is string && data.materialsUsed.size() <= 1000)) &&
+      (!('repairNotes' in data) || (data.repairNotes is string && data.repairNotes.size() <= 2000)) &&
+      (!('repairedBy' in data) || (
+        data.repairedBy is map &&
+        data.repairedBy.keys().hasAll(['id', 'name']) &&
+        data.repairedBy.keys().hasOnly(['id', 'name']) &&
+        data.repairedBy.id is string && data.repairedBy.id.size() <= 128 &&
+        data.repairedBy.name is string && data.repairedBy.name.size() <= 100
+      )) &&
+      (!('repairedAt' in data) || (data.repairedAt is string && data.repairedAt.size() <= 40)) &&
+      (!('verificationNotes' in data) || (data.verificationNotes is string && data.verificationNotes.size() <= 2000)) &&
+      (!('verificationRating' in data) || (data.verificationRating is string && data.verificationRating in ['excelente', 'bueno', 'con_observaciones'])) &&
+      (!('verifiedBy' in data) || (
+        data.verifiedBy is map &&
+        data.verifiedBy.keys().hasAll(['id', 'name', 'role']) &&
+        data.verifiedBy.keys().hasOnly(['id', 'name', 'role']) &&
+        data.verifiedBy.id is string && data.verifiedBy.id.size() <= 128 &&
+        data.verifiedBy.name is string && data.verifiedBy.name.size() <= 100 &&
+        data.verifiedBy.role is string && data.verifiedBy.role in ['admin', 'gerente', 'supervisor', 'operario']
+      )) &&
+      (!('verifiedAt' in data) || (data.verifiedAt is string && data.verifiedAt.size() <= 40)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryEvent(data, eventId) {
+      return data.keys().hasAll([
+        'id', 'action', 'userUid', 'reportOwnerUid', 'reviewerUids',
+        'userName', 'userRole', 'timestamp', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'action', 'userUid', 'reportOwnerUid', 'assignedToUid', 'reviewerUids',
+        'userName', 'userRole', 'timestamp', 'note', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == eventId &&
+      data.action is string && data.action.size() >= 2 && data.action.size() <= 200 &&
+      isValidId(data.userUid) &&
+      isValidId(data.reportOwnerUid) &&
+      (!('assignedToUid' in data) || (data.assignedToUid is string && data.assignedToUid.size() <= 128)) &&
+      data.reviewerUids is list && data.reviewerUids.size() <= 30 &&
+      (data.reviewerUids.size() == 0 || (data.reviewerUids[0] is string && data.reviewerUids[0].size() <= 128)) &&
+      data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 100 &&
+      data.userRole is string && data.userRole in ['admin', 'gerente', 'supervisor', 'operario'] &&
+      data.timestamp is string && data.timestamp.size() >= 10 && data.timestamp.size() <= 40 &&
+      (!('note' in data) || (data.note is string && data.note.size() <= 1000)) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data, notificationId) {
+      return data.keys().hasAll([
+        'id', 'recipientUid', 'title', 'message', 'type',
+        'reportId', 'reportCode', 'createdByUid', 'createdByName',
+        'read', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'recipientUid', 'title', 'message', 'type',
+        'reportId', 'reportCode', 'createdByUid', 'createdByName',
+        'read', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == notificationId &&
+      isValidId(data.recipientUid) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+      data.message is string && data.message.size() >= 2 && data.message.size() <= 400 &&
+      data.type is string && data.type in ['new_report', 'assigned', 'repaired', 'verified', 'rejected'] &&
+      isValidId(data.reportId) &&
+      data.reportCode is string && data.reportCode.size() >= 3 && data.reportCode.size() <= 32 &&
+      isValidId(data.createdByUid) &&
+      data.createdByName is string && data.createdByName.size() >= 2 && data.createdByName.size() <= 100 &&
+      data.read is bool &&
+      data.createdAt is timestamp;
+    }
+
+    // --- COLLECTION: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isNivel1());
+      // Pillar 8: Zero get()/exists() inside allow list
+      allow list: if isBootstrapAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+
+      allow create: if isEmailVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().uid == userId &&
+            (
+              (incoming().role == 'operario' && incoming().hierarchyLevel == 3) ||
+              (incoming().uid == request.auth.uid && incoming().email == request.auth.token.email)
+            )
+          ) ||
+          (
+            incoming().uid == request.auth.uid &&
+            incoming().email == request.auth.token.email &&
+            (
+              isBootstrapAdmin() ||
+              (
+                ('inviteId' in incoming()) &&
+                exists(/databases/$(database)/documents/account_invites/$(incoming().inviteId)) &&
+                get(/databases/$(database)/documents/account_invites/$(incoming().inviteId)).data.email == request.auth.token.email &&
+                get(/databases/$(database)/documents/account_invites/$(incoming().inviteId)).data.active == true &&
+                get(/databases/$(database)/documents/account_invites/$(incoming().inviteId)).data.role == incoming().role &&
+                get(/databases/$(database)/documents/account_invites/$(incoming().inviteId)).data.hierarchyLevel == incoming().hierarchyLevel
+              )
+            )
+          )
+        );
+
+      allow update: if isEmailVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().hierarchyLevel == existing().hierarchyLevel &&
+            incoming().active == existing().active &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- COLLECTION: /account_invites/{inviteId} ---
+    match /account_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isNivel1() ||
+        (isEmailVerifiedUser() && existing().email == request.auth.token.email)
+      );
+      // Pillar 8: Zero get()/exists() inside allow list
+      allow list: if isBootstrapAdmin() || (isEmailVerifiedUser() && resource.data.email == request.auth.token.email);
+
+      allow create: if isEmailVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidAccountInvite(incoming(), inviteId) &&
+        isAdmin() &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isEmailVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidAccountInvite(incoming(), inviteId) &&
+        isAdmin() &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // --- COLLECTION: /operario_roster/{rosterId} ---
+    match /operario_roster/{rosterId} {
+      allow get: if isValidId(rosterId) && isNivel1();
+      // Pillar 8: Zero get()/exists() inside allow list
+      allow list: if isBootstrapAdmin() || (isEmailVerifiedUser() && resource.data.createdByUid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(rosterId) &&
+        isValidOperarioRoster(incoming(), rosterId) &&
+        isAdmin() &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(rosterId) &&
+        isValidOperarioRoster(incoming(), rosterId) &&
+        isAdmin() &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(rosterId) && isAdmin();
+    }
+
+    // --- COLLECTION: /staff_directory/{userId} (Non-PII directory) ---
+    match /staff_directory/{userId} {
+      allow get: if isValidId(userId) && (isEmailVerifiedUser() || isActiveOperarioAccount());
+      // Pillar 8: Zero get()/exists() inside allow list
+      allow list: if isVerifiedUser() && resource.data.active == true;
+
+      allow create, update: if isEmailVerifiedUser() &&
+        isValidId(userId) &&
+        isValidStaffDirectoryEntry(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            userId == request.auth.uid &&
+            existsAfter(userDocPath(request.auth.uid)) &&
+            getAfter(userDocPath(request.auth.uid)).data.role == incoming().role &&
+            getAfter(userDocPath(request.auth.uid)).data.hierarchyLevel == incoming().hierarchyLevel &&
+            getAfter(userDocPath(request.auth.uid)).data.active == incoming().active
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- COLLECTION: /damage_reports/{reportId} ---
+    match /damage_reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isNivel2OrAbove() ||
+        (
+          (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+          (
+            existing().reportedByUid == request.auth.uid ||
+            ('assignedToUid' in existing() && existing().assignedToUid == request.auth.uid)
+          )
+        )
+      );
+
+      // Pillar 8: Explicit resource.data filter, zero get()/exists() calls
+      allow list: if isBootstrapAdmin() || (
+        isVerifiedUser() && (
+          resource.data.reportedByUid == request.auth.uid ||
+          ('assignedToUid' in resource.data && resource.data.assignedToUid == request.auth.uid) ||
+          request.auth.uid in resource.data.reviewerUids
+        )
+      );
+
+      allow create: if (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+        isValidId(reportId) &&
+        isValidDamageReport(incoming(), reportId) &&
+        incoming().reportedByUid == request.auth.uid &&
+        incoming().reportedBy.id == request.auth.uid &&
+        incoming().status == 'reportado' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      // Action-Based Update Pattern with Terminal State Locking
+      allow update: if (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+        isValidId(reportId) &&
+        isValidDamageReport(incoming(), reportId) &&
+        incoming().id == existing().id &&
+        incoming().reportedByUid == existing().reportedByUid &&
+        incoming().reportedBy == existing().reportedBy &&
+        incoming().reportedAt == existing().reportedAt &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'verificado' && (
+              // Action 0: Assign Operario / Crew and move to en_proceso (Nivel 1 & 2 only)
+              (
+                isNivel2OrAbove() &&
+                existing().status in ['reportado', 'rechazado', 'en_proceso'] &&
+                incoming().status == 'en_proceso' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'assignedTo', 'assignedToUid', 'updatedAt'
+                ])
+              ) ||
+              // Action 1A: Repair documentation by Nivel 1 & 2 (only when not yet reparado/verificado)
+              (
+                isNivel2OrAbove() &&
+                existing().status in ['reportado', 'en_proceso', 'rechazado'] &&
+                incoming().status in ['en_proceso', 'reparado'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'repairNotes', 'materialsUsed', 'actualCost',
+                  'costCurrency', 'costExchangeRateToUsd',
+                  'mediaRepair', 'repairedBy', 'repairedAt',
+                  'assignedTo', 'assignedToUid', 'updatedAt'
+                ])
+              ) ||
+              // Action 1B: Repair documentation by assigned Operario (no cost fields allowed)
+              (
+                isActiveOperarioAccount() &&
+                'assignedToUid' in existing() &&
+                existing().assignedToUid == request.auth.uid &&
+                existing().status in ['en_proceso', 'rechazado'] &&
+                incoming().status == 'reparado' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'repairNotes', 'materialsUsed',
+                  'mediaRepair', 'repairedBy', 'repairedAt', 'updatedAt'
+                ])
+              ) ||
+              // Action 2: Audit / Verification / Return (Nivel 1 & 2)
+              (
+                isNivel2OrAbove() &&
+                existing().status == 'reparado' &&
+                incoming().status in ['verificado', 'rechazado'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'verificationNotes', 'verificationRating',
+                  'verifiedBy', 'verifiedAt', 'updatedAt'
+                ])
+              ) ||
+              // Action 3: Reviewer access sync (Nivel 1)
+              (
+                isNivel1() &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['reviewerUids', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(reportId) && isAdmin();
+
+      // --- SUBCOLLECTION: /damage_reports/{reportId}/history/{eventId} ---
+      match /history/{eventId} {
+        allow get: if isValidId(reportId) && isValidId(eventId) && (
+          isNivel2OrAbove() ||
+          (
+            (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+            exists(/databases/$(database)/documents/damage_reports/$(reportId)) &&
+            (
+              get(/databases/$(database)/documents/damage_reports/$(reportId)).data.reportedByUid == request.auth.uid ||
+              ('assignedToUid' in get(/databases/$(database)/documents/damage_reports/$(reportId)).data &&
+               get(/databases/$(database)/documents/damage_reports/$(reportId)).data.assignedToUid == request.auth.uid)
+            )
+          )
+        );
+
+        // Pillar 8: Zero get()/exists() inside allow list
+        allow list: if isBootstrapAdmin() || (
+          isVerifiedUser() && (
+            resource.data.userUid == request.auth.uid ||
+            resource.data.reportOwnerUid == request.auth.uid ||
+            ('assignedToUid' in resource.data && resource.data.assignedToUid == request.auth.uid) ||
+            request.auth.uid in resource.data.reviewerUids
+          )
+        );
+
+        // Pillar 1 & 7: Master Gate + Atomicity Guarantee
+        allow create: if (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+          isValidId(reportId) &&
+          isValidId(eventId) &&
+          isValidHistoryEvent(incoming(), eventId) &&
+          incoming().userUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (
+            existsAfter(/databases/$(database)/documents/damage_reports/$(reportId)) ||
+            (
+              exists(/databases/$(database)/documents/damage_reports/$(reportId)) &&
+              (
+                isNivel2OrAbove() ||
+                get(/databases/$(database)/documents/damage_reports/$(reportId)).data.reportedByUid == request.auth.uid ||
+                ('assignedToUid' in get(/databases/$(database)/documents/damage_reports/$(reportId)).data &&
+                 get(/databases/$(database)/documents/damage_reports/$(reportId)).data.assignedToUid == request.auth.uid)
+              )
+            )
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // --- COLLECTION: /notifications/{notificationId} ---
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) &&
+        (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+        existing().recipientUid == request.auth.uid;
+
+      // Pillar 8: Zero get()/exists() inside allow list
+      allow list: if isVerifiedUser() && resource.data.recipientUid == request.auth.uid;
+
+      allow create: if (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming(), notificationId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().read == false &&
+        incoming().createdAt == request.time;
+
+      allow update: if (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming(), notificationId) &&
+        existing().recipientUid == request.auth.uid &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+      allow delete: if isValidId(notificationId) &&
+        (isEmailVerifiedUser() || isActiveOperarioAccount()) &&
+        existing().recipientUid == request.auth.uid;
+    }
+  }
+}

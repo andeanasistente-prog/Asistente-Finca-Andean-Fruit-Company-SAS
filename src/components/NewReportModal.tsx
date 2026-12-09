@@ -1,0 +1,761 @@
+import React, { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  FileWarning,
+  Film,
+  MapPin,
+  PenLine,
+  Play,
+  Send,
+  Tag,
+  Trash2,
+  Upload,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import {
+  AGRICULTURAL_ZONES,
+  DAMAGE_CATEGORIES,
+  QUICK_REPORT_TEMPLATES,
+  SAMPLE_MEDIA_LIBRARY,
+  ZONE_GROUPS,
+} from '../data/seedData';
+import {
+  isCloudVideoReady,
+  uploadMediaFileWithCloudSupport,
+} from '../services/storage';
+import {
+  DamagePriority,
+  DamageReport,
+  MediaAttachment,
+  MediaCloudConfig,
+  User,
+} from '../types';
+
+interface NewReportModalProps {
+  currentUser: User;
+  offlineMode?: boolean;
+  mediaConfig?: MediaCloudConfig;
+  onClose: () => void;
+  onSaveReport: (report: DamageReport, capturedByHint?: string) => Promise<void>;
+  nextReportNumber: number;
+}
+
+const PRIORITY_OPTIONS: Array<{
+  value: DamagePriority;
+  label: string;
+  activeClass: string;
+}> = [
+  {
+    value: 'baja',
+    label: 'Baja',
+    activeClass: 'bg-[#213182] text-white border-[#213182] shadow-xs',
+  },
+  {
+    value: 'media',
+    label: 'Media',
+    activeClass: 'bg-amber-600 text-white border-amber-600 shadow-xs',
+  },
+  {
+    value: 'alta',
+    label: 'Alta',
+    activeClass: 'bg-rose-600 text-white border-rose-600 shadow-xs',
+  },
+];
+
+export const NewReportModal: React.FC<NewReportModalProps> = ({
+  currentUser,
+  offlineMode = false,
+  mediaConfig,
+  onClose,
+  onSaveReport,
+}) => {
+  const videoReady = isCloudVideoReady(mediaConfig) && !offlineMode;
+  const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
+  const [isOtherDamage, setIsOtherDamage] = useState(false);
+  const [title, setTitle] = useState('');
+  const [zone, setZone] = useState(AGRICULTURAL_ZONES[0]);
+  const [specificLocation, setSpecificLocation] = useState('');
+  const [category, setCategory] = useState(DAMAGE_CATEGORIES[0]);
+  const [priority, setPriority] = useState<DamagePriority>('media');
+  const [description, setDescription] = useState('');
+  const [capturedByHint, setCapturedByHint] = useState('');
+  const [mediaDamage, setMediaDamage] = useState<MediaAttachment[]>([]);
+  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadWarning, setUploadWarning] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleCaptureFiles = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    forcedType?: 'image' | 'video'
+  ) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setUploadWarning(null);
+    const added: MediaAttachment[] = [];
+    try {
+      for (const file of Array.from(files)) {
+        const isVideo =
+          forcedType === 'video' ||
+          file.type.startsWith('video/') ||
+          /\.(mp4|webm|mov|avi)$/i.test(file.name);
+        if (isVideo) {
+          setUploadProgress(5);
+        }
+        const res = await uploadMediaFileWithCloudSupport(
+          file,
+          'dano',
+          (pct) => setUploadProgress(pct),
+          offlineMode ? undefined : mediaConfig
+        );
+        if (res.warning) {
+          setUploadWarning(res.warning);
+        }
+        if (res.rejected || !res.url) {
+          continue;
+        }
+        added.push({
+          id: `med-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          type: isVideo ? 'video' : 'image',
+          url: res.url,
+          fileName: file.name,
+          caption: isVideo
+            ? 'Video de evidencia en campo'
+            : 'Foto de evidencia en campo',
+          timestamp: new Date().toISOString(),
+          stage: 'dano',
+        });
+      }
+
+      if (added.length > 0) {
+        setMediaDamage((prev) => [...prev, ...added].slice(0, 4));
+      }
+      setErrorMsg(null);
+    } finally {
+      setUploadProgress(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddSamplePhoto = () => {
+    const sample = SAMPLE_MEDIA_LIBRARY[0];
+    if (!sample) return;
+    const item: MediaAttachment = {
+      id: `sample-${Date.now()}`,
+      type: sample.type,
+      url: sample.url,
+      fileName: sample.title,
+      caption: 'Foto agrícola de prueba',
+      timestamp: new Date().toISOString(),
+      stage: 'dano',
+    };
+    setMediaDamage((prev) => [...prev, item].slice(0, 4));
+  };
+
+  const handleRemoveMedia = (id: string) => {
+    setMediaDamage((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const applyTemplate = (tpl: {
+    title: string;
+    category: string;
+    priority: DamagePriority;
+  }) => {
+    setSelectedTemplate(tpl.title);
+    setIsOtherDamage(false);
+    setTitle(tpl.title);
+    setCategory(tpl.category);
+    setPriority(tpl.priority);
+    setErrorMsg(null);
+  };
+
+  const selectOtherDamage = () => {
+    setSelectedTemplate(null);
+    setIsOtherDamage(true);
+    setTitle('');
+    setCategory('Otro Daño Locativo');
+    setErrorMsg(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting || uploadProgress !== null) return;
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setErrorMsg(
+        'Selecciona un daño rápido o escribe qué daño ocurrió en el campo.'
+      );
+      return;
+    }
+    if (offlineMode && !capturedByHint.trim()) {
+      setErrorMsg(
+        'Indica tu nombre o código de empleado para registrar el turno en la cola offline.'
+      );
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const year = new Date().getFullYear();
+      const suffix =
+        Date.now().toString(36).slice(-4).toUpperCase() +
+        Math.random().toString(36).substring(2, 4).toUpperCase();
+      const nowIso = new Date().toISOString();
+      const reporterName = offlineMode
+        ? capturedByHint.trim()
+        : currentUser.name;
+      const report: DamageReport = {
+        id: `dmg-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+        code: `DÑ-${year}-${suffix}`,
+        title: cleanTitle,
+        description:
+          description.trim() || 'Reportado desde la aplicación en campo.',
+        zone,
+        specificLocation: specificLocation.trim() || undefined,
+        category,
+        priority,
+        status: 'reportado',
+        reportedBy: {
+          id: currentUser.id,
+          name: reporterName,
+          role: offlineMode ? 'operario' : currentUser.role,
+        },
+        reportedAt: nowIso,
+        mediaDamage,
+        mediaRepair: [],
+        history: [
+          {
+            id: `hist-${Date.now()}`,
+            action: offlineMode
+              ? 'Daño capturado en Cola Offline'
+              : 'Daño locativo registrado',
+            userName: reporterName,
+            userRole: offlineMode ? 'operario' : currentUser.role,
+            timestamp: nowIso,
+            note: `Registrado en la zona: ${zone}`,
+          },
+        ],
+      };
+
+      await onSaveReport(report, capturedByHint.trim() || reporterName);
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo enviar el reporte. Intenta nuevamente.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white rounded-t-3xl sm:rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden border border-slate-200 max-h-[92vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sm:hidden w-10 h-1.5 bg-indigo-200/70 rounded-full mx-auto mt-2.5 shrink-0" />
+
+        <div
+          className={`${
+            offlineMode ? 'bg-amber-800' : 'bg-[#213182]'
+          } text-white px-5 py-3.5 sm:py-4 flex items-center justify-between shrink-0`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-white/15 shrink-0">
+              {offlineMode ? (
+                <WifiOff className="w-5 h-5 text-amber-100" />
+              ) : (
+                <FileWarning className="w-5 h-5 text-indigo-100" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
+                {offlineMode
+                  ? 'Capturar Daño en Cola Offline'
+                  : 'Reportar Daño Locativo'}
+              </h2>
+              <p className="text-[11px] sm:text-xs text-white/80 truncate">
+                {offlineMode
+                  ? 'Se guardará en orden cronológico para subir al reconectar'
+                  : `${currentUser.name} · ${currentUser.roleLabel}`}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1"
+        >
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+              {errorMsg}
+            </div>
+          )}
+
+          {offlineMode && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+              <label className="block text-xs font-extrabold text-amber-950">
+                Nombre o Código de Empleado (Trazabilidad en Cola Offline) *
+              </label>
+              <input
+                required
+                type="text"
+                value={capturedByHint}
+                onChange={(e) => setCapturedByHint(e.target.value)}
+                placeholder="Ej: OP-101 · Juan Pérez"
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-semibold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-amber-600"
+              />
+              <p className="text-[11px] text-amber-800">
+                Al volver la conexión deberás iniciar sesión nuevamente para validar duplicados y subir este reporte a la nube.
+              </p>
+            </div>
+          )}
+
+          {/* Paso 1: Foto o Video directo */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold text-slate-800">
+                {videoReady
+                  ? 'Paso 1 · Foto o Video del Daño'
+                  : 'Paso 1 · Fotografía del Daño (Modo Solo Fotos)'}
+              </span>
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                {mediaDamage.length}/4 adjuntos
+              </span>
+            </div>
+
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => void handleCaptureFiles(e, 'image')}
+            />
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept="video/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => void handleCaptureFiles(e, 'video')}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={videoReady ? 'image/*,video/*' : 'image/*'}
+              multiple
+              className="hidden"
+              onChange={(e) => void handleCaptureFiles(e)}
+            />
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={uploadProgress !== null}
+                onClick={() => photoInputRef.current?.click()}
+                className="flex items-center justify-center gap-2.5 p-3.5 rounded-2xl border-2 border-[#46922B]/35 bg-[#EDF7E8] hover:bg-[#E1F2D9] active:scale-[0.98] transition-all text-[#1F4A11] cursor-pointer disabled:opacity-60"
+              >
+                <div className="w-9 h-9 rounded-full bg-[#46922B] text-white flex items-center justify-center shrink-0">
+                  <Camera className="w-5 h-5" />
+                </div>
+                <div className="text-left">
+                  <span className="text-xs sm:text-sm font-extrabold block leading-tight">
+                    Tomar Foto
+                  </span>
+                  <span className="text-[10px] text-[#33701D]">Cámara</span>
+                </div>
+              </button>
+
+              {videoReady ? (
+                <button
+                  type="button"
+                  disabled={uploadProgress !== null}
+                  onClick={() => videoInputRef.current?.click()}
+                  className="flex items-center justify-center gap-2.5 p-3.5 rounded-2xl border-2 border-[#213182]/30 bg-[#EEF1FA] hover:bg-[#E0E6F8] active:scale-[0.98] transition-all text-[#192563] cursor-pointer disabled:opacity-60"
+                >
+                  <div className="w-9 h-9 rounded-full bg-[#213182] text-white flex items-center justify-center shrink-0">
+                    <Film className="w-5 h-5" />
+                  </div>
+                  <div className="text-left">
+                    <span className="text-xs sm:text-sm font-extrabold block leading-tight">
+                      Grabar Video
+                    </span>
+                    <span className="text-[10px] text-[#213182]">
+                      {uploadProgress !== null
+                        ? `${uploadProgress}%`
+                        : 'Cloudinary nube'}
+                    </span>
+                  </div>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={uploadProgress !== null}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex items-center justify-center gap-2.5 p-3.5 rounded-2xl border-2 border-[#213182]/25 bg-[#EEF1FA] hover:bg-[#E0E6F8] active:scale-[0.98] transition-all text-[#192563] cursor-pointer disabled:opacity-60"
+                >
+                  <div className="w-9 h-9 rounded-full bg-[#213182] text-white flex items-center justify-center shrink-0">
+                    <Upload className="w-5 h-5" />
+                  </div>
+                  <div className="text-left">
+                    <span className="text-xs sm:text-sm font-extrabold block leading-tight">
+                      Subir Foto
+                    </span>
+                    <span className="text-[10px] text-[#213182]">Galería</span>
+                  </div>
+                </button>
+              )}
+            </div>
+
+            {!videoReady && (
+              <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                {offlineMode
+                  ? 'En Modo Offline adjunta fotografías; se comprimen y sincronizan en la nube al reconectar.'
+                  : 'Modo Solo Fotos activo en la nube (gratis). Para habilitar videos en todos los dispositivos, el Administrador puede conectar Cloudinary gratis en «Cuentas y Configuración».'}
+              </p>
+            )}
+
+            {uploadProgress !== null && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] font-bold text-[#213182]">
+                  <span>Subiendo video a Cloudinary...</span>
+                  <span className="tabular-nums">{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full bg-[#213182] transition-all"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {uploadWarning && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                {uploadWarning}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              {videoReady ? (
+                <button
+                  type="button"
+                  disabled={uploadProgress !== null}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 text-[#213182] font-bold hover:underline cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Subir foto o video desde galería</span>
+                </button>
+              ) : (
+                <span className="text-slate-500">
+                  Hasta 4 fotos por reporte (compresión automática).
+                </span>
+              )}
+
+              {mediaDamage.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleAddSamplePhoto}
+                  className="text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                >
+                  + Usar foto de prueba
+                </button>
+              )}
+            </div>
+
+            {mediaDamage.length > 0 && (
+              <div className="flex gap-2.5 overflow-x-auto pb-1">
+                {mediaDamage.map((item) => (
+                  <div
+                    key={item.id}
+                    className="relative w-22 h-22 rounded-xl bg-slate-900 shrink-0 overflow-hidden border border-slate-300 group"
+                  >
+                    {item.type === 'video' ? (
+                      <div
+                        onClick={() => setPreviewVideoUrl(item.url)}
+                        className="w-full h-full cursor-pointer relative flex items-center justify-center"
+                      >
+                        <video
+                          src={item.url}
+                          className="w-full h-full object-cover opacity-75"
+                        />
+                        <Play className="w-5 h-5 text-white fill-white absolute" />
+                      </div>
+                    ) : (
+                      <img
+                        src={item.url}
+                        alt="Evidencia"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveMedia(item.id)}
+                      aria-label="Quitar evidencia"
+                      className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Paso 2: Zona, Válvula y Variedad */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-extrabold text-slate-800 mb-1.5 flex items-center gap-1">
+                <MapPin className="w-3.5 h-3.5 text-[#46922B]" />
+                Paso 2 · Zona, Válvula y Variedad *
+              </label>
+              <select
+                value={zone}
+                onChange={(e) => setZone(e.target.value)}
+                className="w-full min-h-[44px] text-xs font-semibold text-slate-900 px-3 py-2 rounded-xl border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-[#213182] bg-slate-50 focus:bg-white"
+              >
+                {ZONE_GROUPS.map((group) => (
+                  <optgroup key={group.zoneKey} label={group.zoneLabel}>
+                    {group.items.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.optionLabel}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Referencia exacta / Surco (Opcional)
+              </label>
+              <input
+                type="text"
+                value={specificLocation}
+                onChange={(e) => setSpecificLocation(e.target.value)}
+                placeholder="Ej: Surco 4, cabecera norte..."
+                className="w-full min-h-[44px] text-xs text-slate-800 px-3 py-2 rounded-xl border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-[#213182] bg-white"
+              />
+            </div>
+          </div>
+
+          {/* Paso 3: ¿Qué ocurrió? (8 atajos + Otro daño) */}
+          <div className="space-y-2.5">
+            <label className="block text-xs font-extrabold text-slate-800">
+              Paso 3 · ¿Qué ocurrió? *
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {QUICK_REPORT_TEMPLATES.map((tpl) => {
+                const isSelected =
+                  !isOtherDamage && selectedTemplate === tpl.title;
+                return (
+                  <button
+                    key={tpl.title}
+                    type="button"
+                    onClick={() => applyTemplate(tpl)}
+                    className={`min-h-[46px] px-3 py-2 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer flex items-center justify-between gap-1.5 ${
+                      isSelected
+                        ? 'border-[#213182] bg-[#EEF1FA] text-[#192563] ring-2 ring-[#213182]/40'
+                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <span className="leading-snug">{tpl.title}</span>
+                    {isSelected && (
+                      <CheckCircle2 className="w-4 h-4 text-[#213182] shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={selectOtherDamage}
+                className={`col-span-2 min-h-[44px] px-3 py-2 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                  isOtherDamage
+                    ? 'border-amber-600 bg-amber-50 text-amber-950 ring-2 ring-amber-400'
+                    : 'border-dashed border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <PenLine className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>Otro daño (escribir cuál)</span>
+                </span>
+                {isOtherDamage && (
+                  <CheckCircle2 className="w-4 h-4 text-amber-700 shrink-0" />
+                )}
+              </button>
+            </div>
+
+            {(isOtherDamage || selectedTemplate) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    {isOtherDamage
+                      ? 'Describe cuál es el otro daño *'
+                      : 'Título del reporte (editable)'}
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder="Ej: Llave de paso dañada en entrada..."
+                    className="w-full min-h-[40px] text-xs text-slate-900 font-semibold px-3 py-2 rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-[#213182] bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-bold text-slate-700 mb-1 flex items-center gap-1">
+                    <Tag className="w-3 h-3 text-slate-500" />
+                    Tipo de Daño
+                  </label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full min-h-[40px] text-xs text-slate-800 px-2.5 py-2 rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-[#213182] bg-white"
+                  >
+                    {DAMAGE_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Paso 4: Prioridad (Baja, Media, Alta) + Nota opcional */}
+          <div className="space-y-3">
+            <div>
+              <label className="text-xs font-extrabold text-slate-800 mb-1.5 flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                Paso 4 · Prioridad
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {PRIORITY_OPTIONS.map((opt) => {
+                  const isActive = priority === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setPriority(opt.value)}
+                      className={`min-h-[44px] rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
+                        isActive
+                          ? opt.activeClass
+                          : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Observaciones adicionales (Opcional)
+              </label>
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Agrega detalles útiles para la reparación si es necesario..."
+                className="w-full text-xs text-slate-800 p-2.5 rounded-xl border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-[#213182] bg-white"
+              />
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-200 flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[46px] px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 rounded-xl hover:bg-slate-100 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              id="btn-confirmar-guardar-dano"
+              type="submit"
+              disabled={isSubmitting || uploadProgress !== null}
+              className={`flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-white text-xs sm:text-sm font-extrabold shadow-md transition-all cursor-pointer disabled:opacity-60 ${
+                offlineMode
+                  ? 'bg-amber-700 hover:bg-amber-800'
+                  : 'bg-[#46922B] hover:bg-[#33701D]'
+              }`}
+            >
+              <Send className="w-4 h-4" />
+              <span>
+                {isSubmitting
+                  ? 'Guardando...'
+                  : offlineMode
+                  ? 'Guardar en Cola Offline'
+                  : 'Enviar Reporte de Daño'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {previewVideoUrl && (
+        <div
+          className="fixed inset-0 z-60 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setPreviewVideoUrl(null)}
+        >
+          <div
+            className="bg-black rounded-2xl overflow-hidden max-w-xl w-full"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <video
+              src={previewVideoUrl}
+              controls
+              autoPlay
+              className="w-full max-h-[70vh] object-contain"
+            />
+            <div className="p-3 bg-slate-900 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPreviewVideoUrl(null)}
+                className="px-3 py-1.5 bg-slate-800 text-white text-xs font-bold rounded-lg cursor-pointer"
+              >
+                Cerrar video
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
